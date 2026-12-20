@@ -147,20 +147,28 @@
     }
 
     .book-title {
-      font-size: 19px;
+      font-size: clamp(15px, 4.3vw, 19px);
       font-weight: 700;
       color: var(--ink-blue);
       margin: 4px 0 8px;
       line-height: 1.3;
-      word-break: break-word;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .meta-row {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       justify-content: center;
       gap: 6px;
-      font-size: 11px;
+      font-size: 10.5px;
+    }
+    .meta-row .pill {
+      flex: 1 1 0;
+      justify-content: center;
+      white-space: nowrap;
+      padding: 3px 4px;
     }
 
     .pill {
@@ -279,8 +287,8 @@
     }
 
     .cluster-tag {
-      width: 44pt;
-      min-width: 44pt;
+      width: 58pt;
+      min-width: 58pt;
       height: 24px;
       display: inline-flex;
       align-items: center;
@@ -641,6 +649,14 @@
       </div>
     </div>
 
+    <!-- Sample Preview Bar (only in sample mode; sample data can never sync) -->
+    <div class="dirty-bar" id="sampleBar">
+      <span>示例预览中，操作不会保存，也不会同步到云端</span>
+      <div style="display:flex; gap:6px; flex-shrink:0;">
+        <button class="btn btn-sm" id="btnExitSample">退出示例预览</button>
+      </div>
+    </div>
+
     <!-- Main Content Container -->
     <div id="contentArea" style="display:flex; flex-direction:column; gap:12px;"></div>
 
@@ -709,13 +725,13 @@
         meta: {
           title: '《示例：薪酬之上·多元经济中的劳动形态》',
           sources_active: 6,
-          phase: '第 2 轮 · 按簇精读',
+          phase: '第 2 轮 · 按主题簇精读',
           note: '示例预览数据（同步 Gist 后自动覆盖）'
         },
         clusters: [
           {
             id: 0,
-            tag: '簇 0',
+            tag: '主题簇 0',
             title: '核心框架与问题域界定',
             status: 'done',
             progress: '已完成',
@@ -725,7 +741,7 @@
           },
           {
             id: 1,
-            tag: '簇 1',
+            tag: '主题簇 1',
             title: '无偿照护与时间结构',
             status: 'active',
             progress: '精读中',
@@ -735,7 +751,7 @@
           },
           {
             id: 2,
-            tag: '簇 2',
+            tag: '主题簇 2',
             title: '算法平台与零工弹性',
             status: 'pending',
             progress: '待展开',
@@ -745,7 +761,7 @@
           },
           {
             id: 3,
-            tag: '簇 3',
+            tag: '主题簇 3',
             title: '互助经济与社区治理',
             status: 'pending',
             progress: '待展开',
@@ -755,7 +771,7 @@
           },
           {
             id: 4,
-            tag: '簇 4',
+            tag: '主题簇 4',
             title: '政策工具与现实反例',
             status: 'pending',
             progress: '待展开',
@@ -765,11 +781,11 @@
           }
         ],
         queue: [
-          { id: 'q1', text: '核对第 4 章无偿照护工时换算口径', cluster: '簇 1', priority: '高', done: false },
-          { id: 'q2', text: '补充 1 张“时间主权 vs 收入弹性”对比原子卡', cluster: '簇 2', priority: '中', done: false },
-          { id: 'q3', text: '已完成目录与引言结构化建库', cluster: '簇 0', priority: '低', done: true }
+          { id: 'q1', text: '核对第 4 章无偿照护工时换算口径', cluster: '主题簇 1', priority: '高', done: false },
+          { id: 'q2', text: '补充 1 张“时间主权 vs 收入弹性”对比原子卡', cluster: '主题簇 2', priority: '中', done: false },
+          { id: 'q3', text: '已完成目录与引言结构化建库', cluster: '主题簇 0', priority: '低', done: true }
         ],
-        next_action: '完成簇 1 核心论点苏格拉底追问，确认无偿照护与正式部门的成本核算边界。',
+        next_action: '完成主题簇 1 核心论点苏格拉底追问，确认无偿照护与正式部门的成本核算边界。',
         open_objection: '如果将家庭照护全面货币化计入薪酬，是否反而会挤压内在关系动机并引发新的财政分配失衡？',
         updated_at: new Date().toISOString()
       };
@@ -778,6 +794,9 @@
       let currentState = null;
       let lastCleanSnapshot = null;
       let isDirty = false;
+      let isSamplePreview = false;
+      let preSampleState = null;
+      let preSampleDirty = false;
       let openClusterIds = new Set([0, 1]);
       let toastTimer = null;
 
@@ -791,6 +810,8 @@
         phaseBadge: document.getElementById('phaseBadge'),
         updatedBadge: document.getElementById('updatedBadge'),
         dirtyBar: document.getElementById('dirtyBar'),
+        sampleBar: document.getElementById('sampleBar'),
+        btnExitSample: document.getElementById('btnExitSample'),
         contentArea: document.getElementById('contentArea'),
         btnRefresh: document.getElementById('btnRefresh'),
         btnSettings: document.getElementById('btnSettings'),
@@ -884,7 +905,9 @@
       }
 
       function isStateEmpty(state) {
-        return !state || (typeof state === 'object' && Object.keys(state).length === 0);
+        if (!state || typeof state !== 'object') return true;
+        // A lone updated_at (added by an earlier sync of {}) still counts as empty.
+        return Object.keys(state).every((key) => key === 'updated_at');
       }
 
       function formatTime(iso) {
@@ -896,6 +919,10 @@
       }
 
       function setDirty(flag) {
+        if (isSamplePreview) {
+          el.dirtyBar.classList.remove('visible');
+          return;
+        }
         isDirty = flag;
         el.dirtyBar.classList.toggle('visible', flag);
         if (flag) {
@@ -968,6 +995,8 @@
             throw new Error(`${GIST_FILENAME} 不是合法的 JSON 格式`);
           }
 
+          isSamplePreview = false;
+          el.sampleBar.classList.remove('visible');
           currentState = parsed;
           lastCleanSnapshot = JSON.stringify(parsed);
           saveLocalState(parsed, false);
@@ -983,6 +1012,10 @@
       }
 
       async function pushToGist() {
+        if (isSamplePreview) {
+          showToast('示例数据不能同步到云端，请先退出示例预览', 'error');
+          return;
+        }
         const { gistId, token } = getCreds();
         if (!gistId || !token) {
           showToast('请先配置 Gist ID 与 Token', 'error');
@@ -991,7 +1024,12 @@
         }
         if (!currentState) return;
 
-        currentState.updated_at = new Date().toISOString();
+        // Pushing an empty state must stay {} — do not stamp it into a non-empty object.
+        if (isStateEmpty(currentState)) {
+          currentState = {};
+        } else {
+          currentState.updated_at = new Date().toISOString();
+        }
         setSyncStatus('loading', '回写中...');
 
         try {
@@ -1035,7 +1073,7 @@
         el.bookTitle.textContent = meta.title || '主题阅读工作台';
         const sourcesCount = Number.isFinite(Number(meta.sources_active)) ? Number(meta.sources_active) : 0;
         el.sourcesBadge.textContent = `${sourcesCount}份来源已激活`;
-        el.phaseBadge.textContent = meta.phase || (isStateEmpty(state) ? '待初始化' : '进行中');
+        el.phaseBadge.textContent = String(meta.phase || '').replace(/按簇精读/g, '按主题簇精读') || (isStateEmpty(state) ? '待初始化' : '进行中');
         el.updatedBadge.textContent = state && state.updated_at ? `更新 ${formatTime(state.updated_at)}` : '未同步';
       }
 
@@ -1083,7 +1121,7 @@
         const itemsHtml = list.map((c, idx) => {
           const cid = c.id != null ? c.id : idx;
           const isOpen = openClusterIds.has(cid);
-          const tagLabel = c.tag || `簇 ${cid}`;
+          const tagLabel = String(c.tag || `主题簇 ${cid}`).replace(/^簇\s*(\d+)$/, '主题簇 $1');
           const notes = Array.isArray(c.notes) ? c.notes : [];
           const notesHtml = notes.length
             ? `<div class="cluster-field"><div class="cluster-field-label">笔记进展</div><ul class="cluster-notes">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join('')}</ul></div>`
@@ -1118,8 +1156,8 @@
         return `
           <section class="card">
             <div class="section-head">
-              <div class="section-title">主题簇 0–4 看板</div>
-              <div class="section-sub">共 ${list.length} 簇 · 点击展开</div>
+              <div class="section-title">主题簇看板</div>
+              <div class="section-sub">共 ${list.length} 个主题簇 · 点击展开</div>
             </div>
             <div class="cluster-list">${itemsHtml}</div>
           </section>
@@ -1216,8 +1254,10 @@
             const target = currentState.queue.find(i => String(i.id) === String(qid));
             if (!target) return;
             target.done = !target.done;
-            saveLocalState(currentState, true);
-            setDirty(true);
+            if (!isSamplePreview) {
+              saveLocalState(currentState, true);
+              setDirty(true);
+            }
             render();
           });
         });
@@ -1248,14 +1288,33 @@
       }
 
       function loadSample() {
+        if (!isSamplePreview) {
+          preSampleState = currentState ? JSON.parse(JSON.stringify(currentState)) : null;
+          preSampleDirty = isDirty;
+        }
+        isSamplePreview = true;
         currentState = JSON.parse(JSON.stringify(SAMPLE_STATE));
-        lastCleanSnapshot = JSON.stringify(currentState);
-        saveLocalState(currentState, false);
-        setDirty(false);
-        setSyncStatus('', '本地示例');
+        el.dirtyBar.classList.remove('visible');
+        el.sampleBar.classList.add('visible');
+        setSyncStatus('', '示例预览');
         closeSettings();
         render();
-        showToast('已载入示例数据（仅本地预览）');
+        showToast('已载入示例预览（不会保存或同步）');
+      }
+
+      function exitSample() {
+        isSamplePreview = false;
+        el.sampleBar.classList.remove('visible');
+        currentState = preSampleState;
+        preSampleState = null;
+        lastCleanSnapshot = currentState ? JSON.stringify(currentState) : null;
+        if (currentState) saveLocalState(currentState, preSampleDirty);
+        setDirty(preSampleDirty);
+        preSampleDirty = false;
+        const { gistId, token } = getCreds();
+        setSyncStatus(gistId && token ? 'ok' : '', gistId && token ? '已同步' : '未配置');
+        render();
+        showToast('已退出示例预览');
       }
 
       // Wire static UI controls
@@ -1342,6 +1401,8 @@
           try {
             const parsed = JSON.parse(String(reader.result || ''));
             if (!parsed || typeof parsed !== 'object') throw new Error('无效对象');
+            isSamplePreview = false;
+            el.sampleBar.classList.remove('visible');
             currentState = parsed;
             saveLocalState(currentState, true);
             setDirty(true);
@@ -1356,6 +1417,7 @@
       });
 
       el.btnLoadSample.addEventListener('click', loadSample);
+      el.btnExitSample.addEventListener('click', exitSample);
 
       // Init
       function init() {
