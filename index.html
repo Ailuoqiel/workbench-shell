@@ -1706,7 +1706,7 @@
     const LEGACY_KEY = "syntopical_reading_workbench_beyond_wage_v4";
     const GIST_FILENAME = "workbench_state.json";
     const GIST_INBOX_FILENAME = "inbox.json"; // shortcut drops single-book JSON here; pull merges it
-    const APP_VERSION = 13; // bump on every deploy; open-time check auto-refreshes stale PWA cache
+    const APP_VERSION = 14; // bump on every deploy; open-time check auto-refreshes stale PWA cache
 
     const INITIAL_SNAPSHOT =
       "【范围】《薪酬之上》引言(p.1–23)\n" +
@@ -2137,6 +2137,10 @@
       if (!text || text === "{}" || text === "[]") return [];
       const parsed = JSON.parse(text);
       const items = Array.isArray(parsed) ? parsed : [parsed];
+      // kind guard: compact-card Summary must never merge as a book
+      if (items.some(it => it && it.kind === "summary")) {
+        throw new Error("这是精简卡 Summary（kind=summary），已拦截未合并，请上传完整单书 Gist 版 JSON");
+      }
       const projects = [];
       items.forEach(it => { const r = normalizeRoot(it); if (r) projects.push(...r.projects); });
       return projects;
