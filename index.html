@@ -1705,6 +1705,7 @@
     const CREDS_KEY = "sw_gist_creds_v1";
     const LEGACY_KEY = "syntopical_reading_workbench_beyond_wage_v4";
     const GIST_FILENAME = "workbench_state.json";
+    const GIST_INBOX_FILENAME = "inbox.json"; // shortcut drops single-book JSON here; pull merges it
 
     const INITIAL_SNAPSHOT =
       "【范围】《薪酬之上》引言(p.1–23)\n" +
@@ -2129,6 +2130,16 @@
       if (status === 404) return "未找到对应 Gist（404），请核对 Gist ID";
       return "请求失败（HTTP " + status + "）";
     }
+    function parseInboxProjects(content) {
+      let text = String(content || "").trim();
+      text = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+      if (!text || text === "{}" || text === "[]") return [];
+      const parsed = JSON.parse(text);
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      const projects = [];
+      items.forEach(it => { const r = normalizeRoot(it); if (r) projects.push(...r.projects); });
+      return projects;
+    }
     async function pullFromGist(silent) {
       const { gistId, token } = getCreds();
       if (!gistId || !token) { setSyncStatus("", "未配置 Gist 同步"); if (!silent) openSyncModal(); return; }
@@ -2151,11 +2162,48 @@
         const parsed = rawContent.trim() ? JSON.parse(rawContent) : {};
         const remote = normalizeRoot(parsed);
         if (isSamplePreview) exitSample({ silent: true, skipRender: true });
-        if (remote) {
-          rootState = remote; state = activeProject();
+        // Inbox: shortcut-uploaded single-book JSON waiting to be merged
+        let inboxProjects = [];
+        const inboxObj = data.files && data.files[GIST_INBOX_FILENAME];
+        if (inboxObj && String(inboxObj.content || "").trim()) {
+          let inboxContent = inboxObj.content || "";
+          if (inboxObj.truncated && inboxObj.raw_url) {
+            const rawRes = await fetchWithTimeout(inboxObj.raw_url, { cache: "no-store" });
+            if (rawRes.ok) inboxContent = await rawRes.text();
+          }
+          try { inboxProjects = parseInboxProjects(inboxContent); }
+          catch (e) { throw new Error("收件箱 JSON 无法解析，未合并（内容保留在 Gist inbox.json）"); }
+        }
+        if (remote || inboxProjects.length) {
+          rootState = remote || emptyRoot(); state = activeProject();
+          let mergeNote = "";
+          if (inboxProjects.length) {
+            const res = mergeImported({ projects: inboxProjects });
+            rootState.updated_at = new Date().toISOString();
+            mergeNote = "已同步收件箱：" +
+              [...res.added.map(n => "新增《" + n + "》"), ...res.updated.map(n => "更新《" + n + "》")].join("、");
+            // Write merged root back and clear the inbox in one PATCH;
+            // if this fails the inbox stays put and the next pull retries (merge is idempotent).
+            try {
+              const patchRes = await fetchWithTimeout("https://api.github.com/gists/" + encodeURIComponent(gistId), {
+                method: "PATCH",
+                headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+                body: JSON.stringify({ files: {
+                  [GIST_FILENAME]: { content: JSON.stringify(rootState, null, 2) },
+                  [GIST_INBOX_FILENAME]: { content: "{}" }
+                } })
+              });
+              if (!patchRes.ok) throw new Error(explainHttpError(patchRes.status));
+            } catch (e) {
+              setDirty(true); saveState(false); render();
+              setSyncStatus("error", "收件箱已合并，云端回写失败");
+              if (!silent) showToast("收件箱已在本机合并，但云端回写失败，下次拉取自动重试", false);
+              return;
+            }
+          }
           setDirty(false); saveState(false);
           setSyncStatus("ok", "已同步");
-          if (!silent) showToast("已从云端拉取最新状态", false);
+          if (!silent) showToast(mergeNote || "已从云端拉取最新状态", false);
         } else {
           // {} / lone updated_at in the cloud is a true empty template:
           // render empty state, never empty boards, never seed a sample.
