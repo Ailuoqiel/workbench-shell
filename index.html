@@ -1706,6 +1706,7 @@
     const LEGACY_KEY = "syntopical_reading_workbench_beyond_wage_v4";
     const GIST_FILENAME = "workbench_state.json";
     const GIST_INBOX_FILENAME = "inbox.json"; // shortcut drops single-book JSON here; pull merges it
+    const APP_VERSION = 13; // bump on every deploy; open-time check auto-refreshes stale PWA cache
 
     const INITIAL_SNAPSHOT =
       "【范围】《薪酬之上》引言(p.1–23)\n" +
@@ -3676,8 +3677,23 @@
       }
     }
 
+    async function checkForUpdate() {
+      if (!/^https?:$/.test(location.protocol)) return;
+      try {
+        if (sessionStorage.getItem("sw_update_checked")) return;
+        sessionStorage.setItem("sw_update_checked", "1");
+        const res = await fetch(location.pathname + "?t=" + Date.now(), { cache: "no-store" });
+        if (!res.ok) return;
+        const m = (await res.text()).match(/APP_VERSION\s*=\s*(\d+)/);
+        if (m && Number(m[1]) > APP_VERSION) {
+          showToast("发现新版，正在自动更新…", false);
+          setTimeout(() => location.replace(location.pathname + "?v=" + m[1]), 600);
+        }
+      } catch (e) { /* offline: keep using current version */ }
+    }
     window.addEventListener("DOMContentLoaded", () => {
       render();
+      checkForUpdate();
       const creds = getCreds();
       if (creds.gistId && creds.token) {
         if (isDirty) setSyncStatus("dirty", "有未同步改动");
