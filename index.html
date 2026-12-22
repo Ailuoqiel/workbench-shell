@@ -2227,10 +2227,11 @@
         if (!silent) showToast(err.name === "AbortError" ? "网络请求超时" : (err.message || "同步失败"), false);
       }
     }
-    async function pushToGist() {
-      if (isSamplePreview) { showToast("示例数据不能同步到云端，请先退出示例预览", false); return; }
+    async function pushToGist(opts) {
+      opts = opts || {};
+      if (isSamplePreview) { showToast("示例数据不能同步到云端，请先退出示例预览", false); return false; }
       const { gistId, token } = getCreds();
-      if (!gistId || !token) { showToast("请先配置 Gist ID 与 Token", false); openSyncModal(); return; }
+      if (!gistId || !token) { if (!opts.quietNoCreds) { showToast("请先配置 Gist ID 与 Token", false); openSyncModal(); } return false; }
       if (!rootState.projects.length) {
         rootState = emptyRoot(); state = null; // pushing empty must stay empty, no updated_at stamp
       } else {
@@ -2247,10 +2248,12 @@
         if (!res.ok) throw new Error(explainHttpError(res.status));
         setDirty(false); saveState(false);
         setSyncStatus("ok", "已同步");
-        showToast("已成功回写至云端 Gist", false);
+        showToast(opts.successToast || "已成功回写至云端 Gist", false);
+        return true;
       } catch (err) {
         setSyncStatus("error", "回写失败");
-        showToast(err.name === "AbortError" ? "网络超时，未能回写云端" : (err.message || "回写失败"), false);
+        showToast(opts.failToast || (err.name === "AbortError" ? "网络超时，未能回写云端" : (err.message || "回写失败")), false);
+        return false;
       }
     }
     function saveCredsFromModal(thenPull) {
@@ -2362,7 +2365,7 @@
       if (!state) { showToast("当前没有可删除的书", false); return; }
       const name = state.meta.title || state.id;
       document.getElementById("deleteBookText").textContent =
-        "确定删除《" + name + "》吗？只删除这本书，其他书不受影响。删除后需同步到 Gist 才会写回云端。";
+        "确定删除《" + name + "》吗？只删除这本书，其他书不受影响。删除后会自动同步到云端。";
       document.getElementById("deleteBookModal").classList.add("open");
     }
     function closeDeleteBookModal() {
@@ -2381,7 +2384,15 @@
       closeDrawer();
       saveState(true);
       render();
-      showToast("已删除当前书（可同步到 Gist）", false);
+      // Auto-push so a later pull cannot resurrect the deleted book.
+      const { gistId, token } = getCreds();
+      if (gistId && token) {
+        pushToGist({ quietNoCreds: true,
+          successToast: "已删除并同步到云端",
+          failToast: "本机已删除，云端同步失败，请联网后手动推送" });
+      } else {
+        showToast("已删除当前书（未配置 Gist，仅本机）", false);
+      }
     }
     function mergeImported(parsed) {
       const incoming = normalizeRoot(parsed);
