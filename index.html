@@ -2162,17 +2162,26 @@
         const parsed = rawContent.trim() ? JSON.parse(rawContent) : {};
         const remote = normalizeRoot(parsed);
         if (isSamplePreview) exitSample({ silent: true, skipRender: true });
-        // Inbox: shortcut-uploaded single-book JSON waiting to be merged
+        // Inbox queue: shortcut uploads one timestamped inbox-*.json per book
+        // (legacy inbox.json included); pull merges all in filename order so
+        // consecutive uploads before a pull never overwrite each other.
         let inboxProjects = [];
-        const inboxObj = data.files && data.files[GIST_INBOX_FILENAME];
-        if (inboxObj && String(inboxObj.content || "").trim()) {
+        const inboxNames = Object.keys(data.files || {})
+          .filter(n => /^inbox.*\.json$/i.test(n)).sort();
+        const inboxClearNames = [];
+        for (const name of inboxNames) {
+          const inboxObj = data.files[name];
+          if (!inboxObj || !String(inboxObj.content || "").trim()) continue;
           let inboxContent = inboxObj.content || "";
           if (inboxObj.truncated && inboxObj.raw_url) {
             const rawRes = await fetchWithTimeout(inboxObj.raw_url, { cache: "no-store" });
             if (rawRes.ok) inboxContent = await rawRes.text();
           }
-          try { inboxProjects = parseInboxProjects(inboxContent); }
-          catch (e) { throw new Error("收件箱 JSON 无法解析，未合并（内容保留在 Gist inbox.json）"); }
+          if (!inboxContent.trim() || inboxContent.trim() === "{}") continue;
+          let parsedInbox;
+          try { parsedInbox = parseInboxProjects(inboxContent); }
+          catch (e) { throw new Error("收件箱 JSON 无法解析，未合并（内容保留在 Gist " + name + "）"); }
+          if (parsedInbox.length) { inboxProjects.push(...parsedInbox); inboxClearNames.push(name); }
         }
         if (remote || inboxProjects.length) {
           rootState = remote || emptyRoot(); state = activeProject();
@@ -2182,16 +2191,16 @@
             rootState.updated_at = new Date().toISOString();
             mergeNote = "已同步收件箱：" +
               [...res.added.map(n => "新增《" + n + "》"), ...res.updated.map(n => "更新《" + n + "》")].join("、");
-            // Write merged root back and clear the inbox in one PATCH;
+            // Write merged root back and clear every merged inbox file in one
+            // PATCH (null deletes a Gist file; legacy inbox.json resets to {});
             // if this fails the inbox stays put and the next pull retries (merge is idempotent).
             try {
+              const patchFiles = { [GIST_FILENAME]: { content: JSON.stringify(rootState, null, 2) } };
+              inboxClearNames.forEach(n => { patchFiles[n] = n === GIST_INBOX_FILENAME ? { content: "{}" } : null; });
               const patchRes = await fetchWithTimeout("https://api.github.com/gists/" + encodeURIComponent(gistId), {
                 method: "PATCH",
                 headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + token, "Content-Type": "application/json" },
-                body: JSON.stringify({ files: {
-                  [GIST_FILENAME]: { content: JSON.stringify(rootState, null, 2) },
-                  [GIST_INBOX_FILENAME]: { content: "{}" }
-                } })
+                body: JSON.stringify({ files: patchFiles })
               });
               if (!patchRes.ok) throw new Error(explainHttpError(patchRes.status));
             } catch (e) {
