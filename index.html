@@ -1706,7 +1706,7 @@
     const LEGACY_KEY = "syntopical_reading_workbench_beyond_wage_v4";
     const GIST_FILENAME = "workbench_state.json";
     const GIST_INBOX_FILENAME = "inbox.json"; // shortcut drops single-book JSON here; pull merges it
-    const APP_VERSION = 16; // bump on every deploy; open-time check auto-refreshes stale PWA cache
+    const APP_VERSION = 17; // bump on every deploy; open-time check auto-refreshes stale PWA cache
 
     const INITIAL_SNAPSHOT =
       "【范围】《薪酬之上》引言(p.1–23)\n" +
@@ -2196,7 +2196,7 @@
           rootState = remote || emptyRoot(); state = activeProject();
           let mergeNote = "";
           if (inboxProjects.length || rejectedSummaryNames.length) {
-            const res = mergeImported({ projects: inboxProjects });
+            const res = inboxProjects.length ? mergeImported({ projects: inboxProjects }) : { added: [], updated: [] };
             rootState.updated_at = new Date().toISOString();
             mergeNote = inboxProjects.length ? "已同步收件箱：" +
               [...res.added.map(n => "新增《" + n + "》"), ...res.updated.map(n => "更新《" + n + "》")].join("、") : "";
